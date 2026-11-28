@@ -109,6 +109,11 @@ pub fn baseview_to_iced_events(
                 keyboard_types::KeyState::Up => false,
             };
 
+            let text = if let keyboard_types::Key::Character(s) = &event.key {
+                Some(s.as_str().into())
+            } else {
+                None
+            };
             let key = baseview_to_iced_key(event.key);
             let location = baseview_key_location_to_iced(event.location);
 
@@ -121,12 +126,6 @@ pub fn baseview_to_iced_events(
             };
 
             if is_down {
-                let text = if let iced_runtime::core::keyboard::Key::Character(s) = &key {
-                    Some(s.clone())
-                } else {
-                    None
-                };
-
                 iced_events.push((
                     window_id,
                     IcedEvent::Keyboard(IcedKeyEvent::KeyPressed {
@@ -273,6 +272,9 @@ fn baseview_to_iced_key(key: keyboard_types::Key) -> iced_runtime::core::keyboar
     use keyboard_types::NamedKey as KKey;
 
     match key {
+        // keyboard-types has no named Space key, but Iced widgets match the named key,
+        // as winit reports it.
+        keyboard_types::Key::Character(s) if s == " " => IKey::Named(IN::Space),
         keyboard_types::Key::Character(s) => IKey::Character(s.into()),
         keyboard_types::Key::Named(key) => match key {
             KKey::Alt => IKey::Named(IN::Alt),
@@ -754,5 +756,59 @@ pub fn convert_mouse_interaction(
         ICursor::ResizingColumn => BCursor::ColResize,
         ICursor::ResizingRow => BCursor::RowResize,
         ICursor::AllScroll => BCursor::AllScroll,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use iced_runtime::core::keyboard::Key as IcedKey;
+    use iced_runtime::core::keyboard::key::Named;
+
+    fn key_press(key: keyboard_types::Key, code: keyboard_types::Code) -> IcedEvent {
+        let mut events = Vec::new();
+        let mut modifiers = IcedModifiers::empty();
+        baseview_to_iced_events(
+            BaseEvent::Keyboard(keyboard_types::KeyboardEvent {
+                state: keyboard_types::KeyState::Down,
+                key,
+                code,
+                location: keyboard_types::Location::Standard,
+                modifiers: BaseviewModifiers::empty(),
+                repeat: false,
+                is_composing: false,
+            }),
+            &mut events,
+            &mut modifiers,
+            false,
+            iced_core::window::Id::unique(),
+            1.0,
+            1.0,
+        );
+        events.pop().expect("key press event").1
+    }
+
+    #[test]
+    fn space_is_the_named_key_with_its_text() {
+        let IcedEvent::Keyboard(IcedKeyEvent::KeyPressed { key, text, .. }) = key_press(
+            keyboard_types::Key::Character(" ".into()),
+            keyboard_types::Code::Space,
+        ) else {
+            panic!("expected a key press");
+        };
+        assert_eq!(key, IcedKey::Named(Named::Space));
+        assert_eq!(text.as_deref(), Some(" "));
+    }
+
+    #[test]
+    fn characters_keep_their_key_and_text() {
+        let IcedEvent::Keyboard(IcedKeyEvent::KeyPressed { key, text, .. }) = key_press(
+            keyboard_types::Key::Character("a".into()),
+            keyboard_types::Code::KeyA,
+        ) else {
+            panic!("expected a key press");
+        };
+        assert_eq!(key, IcedKey::Character("a".into()));
+        assert_eq!(text.as_deref(), Some("a"));
     }
 }
