@@ -43,6 +43,8 @@ where
     #[allow(unused)]
     pub always_redraw: bool,
     pub ignore_non_modifier_keys: bool,
+    pub key_claim: Option<super::keyboard::KeyClaim>,
+    pub key_ownership: super::keyboard::KeyOwnership,
     pub redraw_requested: bool,
     pub redraw_at: Option<Instant>,
     pub native_frames: Option<super::scheduling::NativeFrameScheduler>,

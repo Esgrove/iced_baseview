@@ -7,6 +7,10 @@ use baseview::{
 };
 use raw_window_handle::HasWindowHandle;
 
+use iced_core::keyboard::{Key, Modifiers};
+
+use super::keyboard::KeyClaim;
+
 /// Any settings specific to `iced_baseview`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct IcedWindowSettings {
@@ -43,6 +47,13 @@ pub struct IcedWindowSettings {
 
     /// Ignore key inputs, except for modifier keys such as SHIFT and ALT
     pub ignore_non_modifier_keys: bool,
+
+    /// Keys the application handles without a widget capturing them, such as global shortcuts.
+    ///
+    /// Baseview passes keys that the window ignores on to the parent window.
+    /// A key press is reported as captured when a widget captured it or this claim accepts it,
+    /// and every other key reaches the parent, which is the host for a plugin editor.
+    pub key_claim: Option<KeyClaim>,
 
     /// Always redraw whenever the baseview window updates instead of only when iced wants to update
     /// the window. This works around a current baseview limitation where it does not support
@@ -180,6 +191,16 @@ impl IcedWindowSettings {
         self
     }
 
+    /// Sets [`key_claim`](Self::key_claim) to the given predicate on a key press and its modifiers.
+    #[inline]
+    pub fn with_key_claim(
+        mut self,
+        claims: impl Fn(&Key, Modifiers) -> bool + Send + Sync + 'static,
+    ) -> Self {
+        self.key_claim = Some(KeyClaim::new(claims));
+        self
+    }
+
     /// Always redraw whenever the baseview window updates instead of only when iced wants to update
     /// the window. This works around a current baseview limitation where it does not support
     /// trigger a redraw on window visibility change (which may cause blank windows when opening or
@@ -225,6 +246,7 @@ impl Default for IcedWindowSettings {
             parent: None,
             wait_for_parent: false,
             ignore_non_modifier_keys: false,
+            key_claim: None,
             always_redraw: false,
             native_frame_scheduling: false,
             fallback_scale_factor: None,

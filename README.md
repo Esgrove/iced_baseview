@@ -22,6 +22,13 @@ Install dependencies, e.g.,
 sudo apt-get install libx11-dev libxcursor-dev libxcb-dri2-0-dev libxcb-icccm4-dev libx11-xcb-dev mesa-common-dev libgl1-mesa-dev libglu1-mesa-dev
 ```
 
+## Keyboard
+
+A key reaches the parent window, such as a plugin host, unless a widget captured it
+or the application claims it with [`IcedWindowSettings::with_key_claim`].
+Use a claim for shortcuts handled in a subscription, so they do not also trigger host shortcuts.
+The release of a captured key is captured too.
+
 ## License
 
 Licensed under either of

@@ -32,6 +32,7 @@ mod system;
 
 pub mod clipboard;
 pub mod conversion;
+pub mod keyboard;
 pub mod settings;
 pub mod window;
 
@@ -354,6 +355,8 @@ where
         id: window_id,
         always_redraw: settings.always_redraw,
         ignore_non_modifier_keys: settings.ignore_non_modifier_keys,
+        key_claim: settings.key_claim.clone(),
+        key_ownership: Default::default(),
         redraw_requested: true,
         redraw_at: None,
         native_frames: settings.native_frame_scheduling.then(Default::default),
@@ -437,6 +440,128 @@ async fn run_instance<P>(
     let mut did_process_event = false;
     let mut system_scale_factor = window.window.scale_factor();
 
+    // Updates the user interface with this window's pending events and runs the resulting messages.
+    // Draws use it, and so do keyboard events as soon as they arrive,
+    // so the window can tell baseview whether the application used each key.
+    // It is a macro because the user interface borrows `program`, which `update` needs mutably.
+    // Evaluates to the processed events with their statuses, or `None` when nothing was processed.
+    macro_rules! interact {
+        () => {{
+            let mut uis_stale = false;
+
+            let interact_span = iced_debug::interact(window.id);
+            let mut window_events = vec![];
+
+            events.retain(|(event_window_id, event)| {
+                if *event_window_id == window.id {
+                    window_events.push(event.clone());
+                    false
+                } else {
+                    true
+                }
+            });
+
+            match interface.as_mut() {
+                _ if window_events.is_empty()
+                    && messages.is_empty()
+                    && !window.redraw_requested =>
+                {
+                    None
+                }
+                None => None,
+                Some(ui) => {
+                    let (ui_state, statuses) = ui.update(
+                        &window_events,
+                        window.state.cursor(),
+                        &mut window.renderer,
+                        &mut clipboard,
+                        &mut messages,
+                    );
+
+                    match ui_state {
+                        user_interface::State::Updated {
+                            redraw_request: _redraw_request,
+                            mouse_interaction,
+                            ..
+                        } => {
+                            window.queue.send(WindowCommand::SetCursorIcon(
+                                crate::shell::conversion::convert_mouse_interaction(
+                                    mouse_interaction,
+                                ),
+                            ));
+
+                            #[cfg(not(feature = "unconditional-rendering"))]
+                            if !window.always_redraw {
+                                match _redraw_request {
+                                    RedrawRequest::NextFrame => {
+                                        window.redraw_requested = true;
+                                    }
+                                    RedrawRequest::At(at) => {
+                                        window.redraw_at = Some(at);
+                                    }
+                                    RedrawRequest::Wait => {}
+                                }
+                            }
+                        }
+                        user_interface::State::Outdated => {
+                            uis_stale = true;
+                        }
+                    }
+
+                    for (event, status) in
+                        window_events.iter().cloned().zip(statuses.iter().copied())
+                    {
+                        runtime.broadcast(subscription::Event::Interaction {
+                            window: window.id,
+                            event,
+                            status,
+                        });
+                    }
+
+                    interact_span.finish();
+
+                    for (id, event) in events.drain(..) {
+                        runtime.broadcast(subscription::Event::Interaction {
+                            window: id,
+                            event,
+                            status: iced_core::event::Status::Ignored,
+                        });
+                    }
+
+                    if !messages.is_empty() || uis_stale {
+                        let cached_interface =
+                            ManuallyDrop::into_inner(interface).unwrap().into_cache();
+
+                        let actions = update(&mut program, &mut runtime, &mut messages);
+
+                        interface = ManuallyDrop::new(Some(rebuild_user_interface(
+                            &program,
+                            &mut window,
+                            cached_interface,
+                        )));
+
+                        for action in actions {
+                            run_action(
+                                action,
+                                &program,
+                                &mut runtime,
+                                &mut window,
+                                &mut messages,
+                                &mut clipboard,
+                                &mut interface,
+                                &mut system_theme,
+                            );
+                        }
+
+                        window.redraw_requested = true;
+                    }
+
+                    Some((window_events, statuses))
+                }
+            }
+        }};
+    }
+
     'next_event: loop {
         // Empty the queue if possible
         let event = if let Ok(event) = runtime_event_rx.try_recv() {
@@ -486,109 +611,9 @@ async fn run_instance<P>(
                 }
                 did_process_event = false;
 
-                let mut uis_stale = false;
-
-                let interact_span = iced_debug::interact(window.id);
-                let mut window_events = vec![];
-
-                events.retain(|(event_window_id, event)| {
-                    if *event_window_id == window.id {
-                        window_events.push(event.clone());
-                        false
-                    } else {
-                        true
-                    }
-                });
-
-                if window_events.is_empty() && messages.is_empty() && !window.redraw_requested {
-                    continue 'next_event;
-                }
-
-                let Some(ui) = interface.as_mut() else {
+                let Some(_) = interact!() else {
                     continue 'next_event;
                 };
-
-                let (ui_state, statuses) = ui.update(
-                    &window_events,
-                    window.state.cursor(),
-                    &mut window.renderer,
-                    &mut clipboard,
-                    &mut messages,
-                );
-
-                match ui_state {
-                    user_interface::State::Updated {
-                        redraw_request: _redraw_request,
-                        mouse_interaction,
-                        ..
-                    } => {
-                        window.queue.send(WindowCommand::SetCursorIcon(
-                            crate::shell::conversion::convert_mouse_interaction(mouse_interaction),
-                        ));
-
-                        #[cfg(not(feature = "unconditional-rendering"))]
-                        if !window.always_redraw {
-                            match _redraw_request {
-                                RedrawRequest::NextFrame => {
-                                    window.redraw_requested = true;
-                                }
-                                RedrawRequest::At(at) => {
-                                    window.redraw_at = Some(at);
-                                }
-                                RedrawRequest::Wait => {}
-                            }
-                        }
-                    }
-                    user_interface::State::Outdated => {
-                        uis_stale = true;
-                    }
-                }
-
-                for (event, status) in window_events.into_iter().zip(statuses) {
-                    runtime.broadcast(subscription::Event::Interaction {
-                        window: window.id,
-                        event,
-                        status,
-                    });
-                }
-
-                interact_span.finish();
-
-                for (id, event) in events.drain(..) {
-                    runtime.broadcast(subscription::Event::Interaction {
-                        window: id,
-                        event,
-                        status: iced_core::event::Status::Ignored,
-                    });
-                }
-
-                if !messages.is_empty() || uis_stale {
-                    let cached_interface =
-                        ManuallyDrop::into_inner(interface).unwrap().into_cache();
-
-                    let actions = update(&mut program, &mut runtime, &mut messages);
-
-                    interface = ManuallyDrop::new(Some(rebuild_user_interface(
-                        &program,
-                        &mut window,
-                        cached_interface,
-                    )));
-
-                    for action in actions {
-                        run_action(
-                            action,
-                            &program,
-                            &mut runtime,
-                            &mut window,
-                            &mut messages,
-                            &mut clipboard,
-                            &mut interface,
-                            &mut system_theme,
-                        );
-                    }
-
-                    window.redraw_requested = true;
-                }
 
                 // -- Draw --------------------------------------------------------------------
 
@@ -840,6 +865,7 @@ async fn run_instance<P>(
                     _ => {}
                 }
 
+                let is_keyboard_event = matches!(event, baseview::Event::Keyboard(_));
                 let zoom_factor = window_size.user_scale_factor();
 
                 crate::shell::conversion::baseview_to_iced_events(
@@ -861,6 +887,31 @@ async fn run_instance<P>(
                     }
                 } else {
                     did_process_event = true;
+
+                    if do_send_status {
+                        // Baseview passes ignored keys on to the parent window right after
+                        // this event returns, so a key's status cannot wait for the next draw.
+                        let processed = if is_keyboard_event {
+                            let claimed = keyboard::KeyOwnership::claims(
+                                events
+                                    .iter()
+                                    .filter(|(event_window_id, _)| *event_window_id == window.id)
+                                    .map(|(_, event)| event),
+                                window.key_claim.as_ref(),
+                            );
+
+                            interact!().map(|processed| (processed, claimed))
+                        } else {
+                            None
+                        };
+
+                        *event_status.borrow_mut() = match processed {
+                            Some(((window_events, statuses), claimed)) => window
+                                .key_ownership
+                                .status(&window_events, &statuses, &claimed),
+                            None => EventStatus::Ignored,
+                        };
+                    }
                 }
             }
             RuntimeEvent::Resized(new_size) => {
