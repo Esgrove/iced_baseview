@@ -65,8 +65,9 @@ pub struct IcedWindowSettings {
     /// Present only from baseview's native draw callback instead of the polling timer.
     ///
     /// Polling and asynchronous actions request a frame. Animations and timed widget redraws
-    /// use baseview's scheduler. This does not enable blocking GPU vsync or change the platform's
-    /// scheduling policy (in particular, baseview's Windows backend uses a fixed timer).
+    /// use baseview's scheduler. This does not enable blocking GPU vsync.
+    /// Baseview paces native draws to the display: with a display link on macOS,
+    /// and with one paint per desktop composition on Windows.
     /// Defaults to `false` for compatibility with timer-driven applications.
     pub native_frame_scheduling: bool,
 

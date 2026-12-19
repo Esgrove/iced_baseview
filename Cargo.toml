@@ -109,7 +109,7 @@ window_clipboard = { version = "0.5", default-features = false }
 sysinfo = { version = "0.39.6", optional = true }
 image = { version = "0.25", default-features = false, optional = true }
 keyboard-types = { version = "0.8.3", default-features = false }
-baseview = { git = "https://github.com/Esgrove/baseview.git", rev = "434d2d62a93362da55d374bbb0d1af28206ca5c0" }
+baseview = { git = "https://github.com/Esgrove/baseview.git", rev = "876008ee923df8417d327172395816b51339cefb" }
 raw-window-handle = "0.6"
 crossbeam-utils = "0.8.22"
 thiserror = "2"
