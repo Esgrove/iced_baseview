@@ -68,6 +68,18 @@ struct IcedWindowHandlerInner<Message: 'static + Send> {
     processed_close_signal: bool,
 }
 
+impl<Message: 'static + Send> IcedWindowHandlerInner<Message> {
+    /// Passes the actions that tasks and subscriptions have produced so far to the instance.
+    fn forward_actions(&mut self) -> Result<(), SendError> {
+        while let Ok(action) = self.action_rx.try_recv() {
+            self.runtime_event_tx
+                .start_send(RuntimeEvent::UserEvent(action))?;
+        }
+
+        Ok(())
+    }
+}
+
 struct RuntimeState {
     instance: Pin<Box<dyn futures::Future<Output = ()>>>,
     runtime_context: futures::task::Context<'static>,
@@ -185,11 +197,7 @@ impl<Message: 'static + Send> IcedWindowHandler<Message> {
         {
             let mut inner = self.inner.borrow_mut();
 
-            while let Ok(message) = inner.action_rx.try_recv() {
-                inner
-                    .runtime_event_tx
-                    .start_send(RuntimeEvent::UserEvent(message))?;
-            }
+            inner.forward_actions()?;
 
             if send_draw_event {
                 inner.runtime_event_tx.start_send(RuntimeEvent::Draw)?;
@@ -245,6 +253,9 @@ impl<Message: 'static + Send> WindowHandler for IcedWindowHandler<Message> {
 
                 true
             } else {
+                // Actions that are already waiting happened before this event.
+                inner.forward_actions().expect("Send actions");
+
                 // Send the event to the instance.
                 inner
                     .runtime_event_tx

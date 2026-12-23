@@ -24,6 +24,7 @@ use tracing::{debug, error, warn};
 use crate::Error;
 use crate::graphics::{Compositor, compositor};
 
+mod ordering;
 mod proxy;
 mod scheduling;
 
@@ -443,6 +444,7 @@ async fn run_instance<P>(
     // Updates the user interface with this window's pending events and runs the resulting messages.
     // Draws use it, and so do keyboard events as soon as they arrive,
     // so the window can tell baseview whether the application used each key.
+    // It also settles waiting events and messages that must be handled before new input.
     // It is a macro because the user interface borrows `program`, which `update` needs mutably.
     // Evaluates to the processed events with their statuses, or `None` when nothing was processed.
     macro_rules! interact {
@@ -855,6 +857,11 @@ async fn run_instance<P>(
                 );
             }
             RuntimeEvent::Baseview((event, do_send_status)) => {
+                let waiting = events.iter().map(|(_, event)| event);
+                if ordering::must_settle_before(&event, waiting, !messages.is_empty()) {
+                    let _ = interact!();
+                }
+
                 window.state.update_cursor_position(&event);
 
                 match &event {
